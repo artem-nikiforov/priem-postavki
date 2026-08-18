@@ -1,0 +1,1496 @@
+<!DOCTYPE html>
+<!-- ═══════════════════════════════════════════════════════════════════════
+  ТРЕНАЖЁР «ПРИМИ ПОСТАВКУ ПРАВИЛЬНО» — БК База
+  Собран на дизайн-системе KU (см. ku-design-system/AGENTS.md).
+
+  СТРУКТУРА: старт → 5 ситуаций (7 решений) → финал.
+  Каждый экран — <div class="ku-page" id="ku-page-*">, переключает kuNavigate.
+
+  МЕХАНИКА ВРЕМЕНИ: часы смены в шапке идут не в реальном времени, а по
+  действиям (см. PZ.steps в скрипте внизу): верное решение прибавляет
+  плановые минуты, ошибка — штрафные. Чистое прохождение = 26 из 30 минут.
+  Таймаут ничего не блокирует (docs/MECHANICS.md §5).
+
+  ГРАФИКА: все сцены — инлайн-SVG на токенах ДС (перекрашиваются вместе с
+  подразделом и темой). Слоты под фото-иллюстрации и промты для их генерации —
+  в assets/ART-PROMPTS.md; в разметке они помечены комментарием «AI-ART».
+═══════════════════════════════════════════════════════════════════════ -->
+<html lang="ru" data-audience="bk-base" data-direction="" data-ku-course="ku-priem-postavki">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Прими поставку правильно</title>
+  <link rel="stylesheet" href="css/kuds.css">
+  <style>
+  /* ════════════════════════════════════════════════════════════════════
+     ЛОКАЛЬНЫЕ ЭЛЕМЕНТЫ ТРЕНАЖЁРА (.pz-*)
+     Правило ДС: только токены, никаких сырых цветов и px-отступов.
+     Цвета иллюстраций выводим из палитры через color-mix — тогда сцены
+     живут и в тёмной теме, и при смене подраздела.
+     ════════════════════════════════════════════════════════════════════ */
+  :root {
+    --pz-frost:      color-mix(in srgb, var(--ku__sky-500) 9%,  var(--ku-card));
+    --pz-frost-2:    color-mix(in srgb, var(--ku__sky-500) 18%, var(--ku-card));
+    --pz-frost-3:    color-mix(in srgb, var(--ku__sky-500) 30%, var(--ku-card));
+    --pz-frost-line: color-mix(in srgb, var(--ku__sky-500) 52%, var(--ku-card));
+    --pz-carton:     color-mix(in srgb, var(--ku__cream-400) 92%, var(--ku-card));
+    --pz-carton-2:   color-mix(in srgb, var(--ku__ink-400) 26%,  var(--ku-card));
+    --pz-line:       color-mix(in srgb, var(--ku__ink-500) 58%,  transparent);
+    --pz-metal:      color-mix(in srgb, var(--ku__ink-400) 20%,  var(--ku-card));
+    --pz-metal-2:    color-mix(in srgb, var(--ku__ink-400) 38%,  var(--ku-card));
+  }
+
+  /* — Сцена: иллюстрация + точки-подсказки поверх — */
+  .pz-scene {
+    position: relative;
+    border-radius: var(--ku-radius-l);
+    overflow: hidden;
+    border: 1px solid var(--ku-border-soft);
+    box-shadow: var(--ku-shadow-s);
+    background: var(--pz-frost);
+  }
+  .pz-scene > svg { display: block; width: 100%; height: auto; }
+  .pz-scene__cap {
+    position: absolute; left: 0; bottom: 0; right: 0;
+    padding: 0.5em 0.9em;
+    font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase;
+    font-weight: 700;
+    color: var(--ku-text-on-dark);
+    background: linear-gradient(to top, color-mix(in srgb, var(--ku__ink-900) 72%, transparent), transparent);
+  }
+
+  /* — Точка-хотспот на сцене (PRINCIPLES §7) — */
+  .pz-pin {
+    position: absolute; transform: translate(-50%, -50%);
+    width: 2em; height: 2em;
+    display: grid; place-items: center;
+    border-radius: var(--ku-radius-pill);
+    border: 2px solid var(--ku-card);
+    background: var(--ku-brand); color: var(--ku-brand-on);
+    font-size: 0.8rem; font-weight: 700; line-height: 1;
+    cursor: pointer;
+    box-shadow: var(--ku-shadow-m);
+    transition: transform var(--ku-dur-fast) var(--ku-ease-spring),
+                background-color var(--ku-dur-fast) var(--ku-ease);
+  }
+  .pz-pin::after {
+    content: ""; position: absolute; inset: -5px;
+    border-radius: inherit; border: 2px solid var(--ku-brand);
+    animation: pz-ping 2.2s var(--ku-ease-out) infinite;
+  }
+  .pz-pin:hover { transform: translate(-50%, -50%) scale(1.12); }
+  .pz-pin.correct { background: var(--ku-success); }
+  .pz-pin.correct::after { display: none; }
+  @keyframes pz-ping {
+    0%   { transform: scale(0.85); opacity: 0.7; }
+    70%  { transform: scale(1.4);  opacity: 0; }
+    100% { opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .pz-pin::after { animation: none; opacity: 0.5; } }
+
+  /* — Список наблюдений, раскрывается по клику на точку — */
+  .pz-notes { display: grid; gap: 0.5em; margin-top: var(--ku-space-s); }
+  .pz-note {
+    display: flex; align-items: flex-start; gap: 0.7em;
+    padding: 0.7em 0.9em;
+    border-radius: var(--ku-radius-m);
+    background: var(--ku-surface);
+    border: 1px dashed var(--ku-border);
+    color: var(--ku-text-muted);
+    font-size: 0.9rem;
+    transition: opacity var(--ku-dur-base) var(--ku-ease),
+                background-color var(--ku-dur-base) var(--ku-ease);
+  }
+  .pz-note__num {
+    flex-shrink: 0; width: 1.6em; height: 1.6em;
+    display: grid; place-items: center;
+    border-radius: var(--ku-radius-pill);
+    background: var(--ku-surface-2); color: var(--ku-text-muted);
+    font-size: 0.75rem; font-weight: 700;
+  }
+  .pz-note.visible {
+    background: var(--ku-brand-soft); border-style: solid;
+    border-color: color-mix(in srgb, var(--ku-brand) 35%, transparent);
+    color: var(--ku-text);
+  }
+  .pz-note.visible .pz-note__num { background: var(--ku-brand); color: var(--ku-brand-on); }
+  .pz-note__text { display: none; }
+  .pz-note.visible .pz-note__text { display: inline; }
+  .pz-note__hidden { color: var(--ku-text-muted); }
+  .pz-note.visible .pz-note__hidden { display: none; }
+
+  /* — Часы смены в шапке — */
+  .pz-clock { font-variant-numeric: tabular-nums; }
+  .pz-clock.warn { background: var(--ku-warning-soft); color: var(--ku__ink-600); }
+  .pz-clock.over { background: var(--ku-danger-soft);  color: var(--ku__ember-700); }
+  .pz-tick {
+    display: inline-flex; align-items: center; gap: 0.3em;
+    font-size: 0.78rem; font-weight: 700;
+    color: var(--ku-text-muted);
+    opacity: 0; transform: translateY(4px);
+    transition: opacity var(--ku-dur-base) var(--ku-ease), transform var(--ku-dur-base) var(--ku-ease-out);
+  }
+  .pz-tick.show { opacity: 1; transform: none; }
+  .pz-tick.plus { color: var(--ku-danger); }
+
+  /* — Варианты: отклонённый вариант гаснет, но экран не блокируется — */
+  .ku-choice:disabled { opacity: 0.5; }
+  .ku-choice.correct:disabled { opacity: 1; }
+  .ku-choice__body { flex: 1; min-width: 0; }
+  .pz-kit { display: flex; flex-wrap: wrap; gap: 0.4em; margin-top: 0.5em; }
+  .pz-kit__item {
+    display: inline-flex; align-items: center; gap: 0.35em;
+    padding: 0.25em 0.6em 0.25em 0.3em;
+    border-radius: var(--ku-radius-pill);
+    background: var(--ku-surface); border: 1px solid var(--ku-border-soft);
+    font-size: 0.75rem; font-weight: 700; color: var(--ku-text-soft);
+  }
+  .pz-kit__item svg { width: 2.2em; height: 2.2em; display: block; }
+
+  /* — Карточка находки (ситуация 3) — */
+  .pz-find {
+    display: flex; flex-direction: column; gap: 0.5em;
+    padding: var(--ku-space-xs);
+    background: var(--ku-card);
+    border: 1px solid var(--ku-border);
+    border-radius: var(--ku-radius-m);
+    box-shadow: var(--ku-shadow-xs);
+    text-align: center;
+  }
+  .pz-find svg { width: 100%; height: auto; display: block; border-radius: var(--ku-radius-s); background: var(--ku-surface); }
+  .pz-find__name { font-size: 0.85rem; font-weight: 700; }
+  .pz-find__tag { font-size: 0.72rem; color: var(--ku-text-muted); }
+
+  /* — Очередь переноса (ситуация 4) — */
+  .pz-sort-icon { flex-shrink: 0; width: 2.6em; height: 2.6em; display: block; }
+  .pz-sort-body { flex: 1; min-width: 0; }
+  .pz-sort-name { display: block; font-weight: 700; font-size: 0.95rem; }
+  .pz-sort-zone { display: block; font-size: 0.75rem; color: var(--ku-text-muted); }
+  .pz-move { display: flex; flex-direction: column; gap: 2px; }
+  .pz-move button {
+    width: 1.9em; height: 1.4em;
+    display: grid; place-items: center;
+    border: 1px solid var(--ku-border);
+    border-radius: var(--ku-radius-s);
+    background: var(--ku-card); color: var(--ku-text-soft);
+    cursor: pointer;
+    transition: background-color var(--ku-dur-fast) var(--ku-ease), color var(--ku-dur-fast) var(--ku-ease);
+  }
+  .pz-move button:hover { background: var(--ku-brand-soft); color: var(--ku-brand-strong); }
+  .pz-move button:disabled { opacity: 0.35; cursor: default; }
+  .pz-move svg { width: 0.9em; height: 0.9em; }
+  /* На узком экране строка сортировки должна остаться читаемой:
+     ручку прячем (тащить можно за всю строку, плюс есть стрелки). */
+  @media (max-width: 520px) {
+    .ku-sort-handle { display: none; }
+    .pz-sort-icon { width: 2em; height: 2em; }
+  }
+  .pz-legend { display: flex; flex-wrap: wrap; gap: var(--ku-gap-s); }
+  .pz-legend__item {
+    display: inline-flex; align-items: center; gap: 0.45em;
+    padding: 0.35em 0.8em 0.35em 0.4em;
+    border-radius: var(--ku-radius-pill);
+    background: var(--ku-surface);
+    font-size: 0.78rem; font-weight: 700; color: var(--ku-text-soft);
+  }
+  .pz-legend__item svg { width: 1.8em; height: 1.8em; }
+
+  /* — Стеллаж (ситуация 5) — */
+  .pz-rack { display: grid; gap: var(--ku-gap-m); }
+  .pz-rack__row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--ku-gap-m); }
+  @media (max-width: 560px) { .pz-rack__row { grid-template-columns: 1fr; } }
+  .pz-shelf { position: relative; padding-top: 0.9em; }
+  .pz-shelf .ku-zone { border-style: solid; border-color: var(--ku-border); background: var(--ku-surface); }
+  .pz-shelf::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 6px;
+    border-radius: var(--ku-radius-pill);
+    background: linear-gradient(var(--pz-metal-2), var(--pz-metal));
+    box-shadow: var(--ku-shadow-xs);
+  }
+  .pz-box-chip { padding: 0.45em 0.9em 0.45em 0.5em; }
+  .pz-box-chip svg { width: 1.5em; height: 1.5em; display: block; }
+  .pz-box-chip small { font-weight: 400; opacity: 0.85; }
+  .pz-tagrow { display: flex; flex-wrap: wrap; gap: var(--ku-gap-s); }
+  .pz-tag {
+    display: inline-flex; align-items: center; gap: 0.45em;
+    padding: 0.55em 1em;
+    border-radius: var(--ku-radius-pill);
+    border: 1.5px solid var(--ku-border);
+    background: var(--ku-card); color: var(--ku-text);
+    font-size: 0.88rem; cursor: pointer;
+    transition: border-color var(--ku-dur-fast) var(--ku-ease),
+                background-color var(--ku-dur-fast) var(--ku-ease);
+  }
+  .pz-tag:hover { border-color: color-mix(in srgb, var(--ku-brand) 55%, var(--ku-border)); }
+  .pz-tag[aria-pressed="true"] { border-color: var(--ku-brand); background: var(--ku-brand-soft); font-weight: 700; }
+
+  /* — Финал — */
+  .pz-done { display: grid; gap: 0.6em; text-align: left; }
+  .pz-done__item { display: flex; align-items: flex-start; gap: 0.7em; font-size: 0.98rem; }
+  .pz-done__item svg { color: var(--ku-success); margin-top: 0.15em; }
+  .pz-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: var(--ku-gap-m); }
+  @media (max-width: 480px) { .pz-metrics { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+
+<!-- ═══ СПРАЙТ ИКОНОК ═══════════════════════════════════════════════════
+  Первый блок — Lucide из ku-design-system/icons (currentColor, ISC).
+  Второй блок — предметные пиктограммы тренажёра, нарисованные в том же
+  стиле (viewBox 24, обводка 2, круглые концы): в Lucide их нет.
+═══════════════════════════════════════════════════════════════════════ -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-check-check" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></symbol>
+  <symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+  <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></symbol>
+  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M10 14.66v1.626a2 2 0 0 1-.976 1.696A5 5 0 0 0 7 21.978"/><path d="M14 14.66v1.626a2 2 0 0 0 .976 1.696A5 5 0 0 1 17 21.978"/><path d="M18 9h1.5a1 1 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z"/><path d="M6 9H4.5a1 1 0 0 1 0-5H6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></symbol>
+  <symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+
+  <!-- Предметные пиктограммы тренажёра (нет в Lucide) -->
+  <symbol id="i-snow" viewBox="0 0 24 24"><path d="M12 2v20"/><path d="m4.9 6.5 14.2 11"/><path d="m19.1 6.5-14.2 11"/><path d="M9 4.5 12 7l3-2.5"/><path d="M9 19.5 12 17l3 2.5"/></symbol>
+  <symbol id="i-thermo" viewBox="0 0 24 24"><path d="M14 14.76V4a2 2 0 0 0-4 0v10.76a4.5 4.5 0 1 0 4 0"/><path d="M12 9v6"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8v8a2 2 0 0 1-1 1.73l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.73l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+  <symbol id="i-truck" viewBox="0 0 24 24"><path d="M14 18V6a1 1 0 0 0-1-1H2a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h2"/><path d="M14 9h4l4 4v4a1 1 0 0 1-1 1h-1"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/><path d="M9 18h6"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 3h8l10 10-8 8L3 11z"/><circle cx="7.5" cy="7.5" r="1.2"/></symbol>
+</defs></svg>
+
+<!-- ═══ СПРАЙТ ИЛЛЮСТРАЦИЙ ═══════════════════════════════════════════════
+  Предметная графика тренажёра: СИЗ, продукты, коробки. Всё нарисовано
+  вектором на токенах (--pz-*), поэтому масштабируется и красится темой.
+═══════════════════════════════════════════════════════════════════════ -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+
+  <!-- — Средства защиты — -->
+  <symbol id="g-jacket" viewBox="0 0 48 48">
+    <path d="M18 9h12l8 5-4 8-3-2v18a2 2 0 0 1-2 2H17a2 2 0 0 1-2-2V20l-3 2-4-8z" fill="var(--pz-frost-3)" stroke="var(--pz-line)" stroke-width="1.9" stroke-linejoin="round"/>
+    <path d="M24 11v29" stroke="var(--pz-line)" stroke-width="1.6" fill="none"/>
+    <path d="M19 9a5 5 0 0 0 10 0" fill="none" stroke="var(--pz-line)" stroke-width="1.9"/>
+  </symbol>
+  <symbol id="g-gloves" viewBox="0 0 48 48">
+    <path d="M15 27v-4a2.2 2.2 0 0 1 4.4 0v-9a2.2 2.2 0 0 1 4.4 0v-2a2.2 2.2 0 0 1 4.4 0v3a2.2 2.2 0 0 1 4.4 0v13c0 6-4 10-9 10h-1c-4.2 0-7.6-3.4-7.6-7.6z" fill="var(--pz-frost-3)" stroke="var(--pz-line)" stroke-width="1.9" stroke-linejoin="round"/>
+    <rect x="14" y="36" width="20" height="6" rx="2" fill="var(--pz-frost-2)" stroke="var(--pz-line)" stroke-width="1.6"/>
+  </symbol>
+  <symbol id="g-mittens" viewBox="0 0 48 48">
+    <path d="M17 36V25c0-5 3-9 7-9h3c4 0 7 4 7 9v11z" fill="var(--pz-frost-3)" stroke="var(--pz-line)" stroke-width="1.9" stroke-linejoin="round"/>
+    <path d="M17 24c-3 0-5.5 2.2-5.5 5s2.5 5 5.5 5" fill="var(--pz-frost-3)" stroke="var(--pz-line)" stroke-width="1.9"/>
+    <rect x="15" y="35" width="21" height="7" rx="2.5" fill="var(--pz-frost-2)" stroke="var(--pz-line)" stroke-width="1.6"/>
+  </symbol>
+  <symbol id="g-hat" viewBox="0 0 48 48">
+    <path d="M11 31a13 11 0 0 1 26 0z" fill="var(--pz-frost-3)" stroke="var(--pz-line)" stroke-width="1.9" stroke-linejoin="round"/>
+    <rect x="9" y="30" width="30" height="8" rx="4" fill="var(--pz-frost-2)" stroke="var(--pz-line)" stroke-width="1.6"/>
+    <circle cx="24" cy="16" r="4" fill="var(--pz-frost-2)" stroke="var(--pz-line)" stroke-width="1.6"/>
+  </symbol>
+  <symbol id="g-robe" viewBox="0 0 48 48">
+    <path d="M18 11h12l7 5v23a2 2 0 0 1-2 2H13a2 2 0 0 1-2-2V16z" fill="var(--ku-surface-2)" stroke="var(--pz-line)" stroke-width="1.9" stroke-linejoin="round"/>
+    <path d="M18 11l6 7 6-7" fill="none" stroke="var(--pz-line)" stroke-width="1.9"/>
+    <circle cx="24" cy="26" r="1.4" fill="var(--pz-line)"/><circle cx="24" cy="33" r="1.4" fill="var(--pz-line)"/>
+  </symbol>
+
+  <!-- — Продукты поставки — -->
+  <symbol id="g-bun" viewBox="0 0 40 40">
+    <path d="M4 24a16 10 0 0 1 32 0z" fill="var(--ku__flame-200)" stroke="var(--pz-line)" stroke-width="1.3" stroke-linejoin="round"/>
+    <rect x="4" y="23" width="32" height="8" rx="3.5" fill="var(--ku__cream-300)" stroke="var(--pz-line)" stroke-width="1.3"/>
+    <path d="M13 19h2M19 16h2M25 19h2" stroke="var(--ku__ink-400)" stroke-width="1.6" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="g-nugget" viewBox="0 0 40 40">
+    <path d="M9 17c1-6 8-8 13-6s10 5 9 11-7 8-13 7-10-6-9-12z" fill="var(--ku__amber-400)" stroke="var(--pz-line)" stroke-width="1.3"/>
+    <path d="M15 17h.01M22 15h.01M19 22h.01M26 21h.01M13 24h.01" stroke="var(--ku__ink-500)" stroke-width="2.2" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="g-fries" viewBox="0 0 40 40">
+    <path d="M13 15h3v-6h3v6h3v-8h3v8h3v6H13z" fill="var(--ku__amber-400)" stroke="var(--pz-line)" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M10 18h20l-2.5 15a2 2 0 0 1-2 1.8h-11A2 2 0 0 1 12.5 33z" fill="var(--ku__ember-500)" stroke="var(--pz-line)" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M14 24h12" stroke="var(--ku__white)" stroke-width="2" stroke-linecap="round" opacity=".7"/>
+  </symbol>
+  <symbol id="g-cheese" viewBox="0 0 40 40">
+    <path d="M7 17h26v6H7z" fill="var(--ku__amber-400)" stroke="var(--pz-line)" stroke-width="1.2"/>
+    <path d="M9 23h26v6H9z" fill="var(--ku__flame-300)" stroke="var(--pz-line)" stroke-width="1.2"/>
+    <circle cx="15" cy="20" r="1.5" fill="var(--pz-line)" opacity=".5"/><circle cx="24" cy="20" r="1.2" fill="var(--pz-line)" opacity=".5"/>
+    <circle cx="19" cy="26" r="1.5" fill="var(--pz-line)" opacity=".4"/><circle cx="28" cy="26" r="1.2" fill="var(--pz-line)" opacity=".4"/>
+  </symbol>
+  <symbol id="g-sauce" viewBox="0 0 40 40">
+    <path d="M17 6h6v4l3 4v20a2 2 0 0 1-2 2H16a2 2 0 0 1-2-2V14l3-4z" fill="var(--ku__ember-300)" stroke="var(--pz-line)" stroke-width="1.3" stroke-linejoin="round"/>
+    <rect x="16" y="4" width="8" height="4" rx="1.5" fill="var(--pz-carton-2)" stroke="var(--pz-line)" stroke-width="1.2"/>
+    <rect x="14" y="19" width="12" height="9" rx="1.5" fill="var(--ku__cream-100)" stroke="var(--pz-line)" stroke-width="1.1"/>
+  </symbol>
+  <symbol id="g-dry" viewBox="0 0 40 40">
+    <path d="M9 12h22l2 22a2 2 0 0 1-2 2.2H9A2 2 0 0 1 7 34z" fill="var(--pz-carton)" stroke="var(--pz-line)" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M13 8h14l-2 4H15z" fill="var(--pz-carton-2)" stroke="var(--pz-line)" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M12 21h16M12 27h16" stroke="var(--pz-line)" stroke-width="1.2" opacity=".7"/>
+  </symbol>
+
+  <!-- — Коробки и находки — -->
+  <symbol id="g-box" viewBox="0 0 40 40">
+    <path d="M5 12h30v22a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z" fill="var(--pz-carton)" stroke="var(--pz-line)" stroke-width="1.4" stroke-linejoin="round"/>
+    <path d="M5 12l4-6h22l4 6" fill="var(--pz-carton-2)" stroke="var(--pz-line)" stroke-width="1.4" stroke-linejoin="round"/>
+    <path d="M20 12v24" stroke="var(--pz-line)" stroke-width="1.2"/>
+  </symbol>
+  <symbol id="g-box-dent" viewBox="0 0 80 60">
+    <path d="M12 22l6-8 8 5 8-6 8 6 8-5 6 8v24a3 3 0 0 1-3 3H15a3 3 0 0 1-3-3z" fill="var(--pz-carton)" stroke="var(--pz-line)" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M12 22h44" stroke="var(--pz-line)" stroke-width="1.3"/>
+    <path d="M34 22v27" stroke="var(--pz-line)" stroke-width="1.3"/>
+    <path d="M22 32c4 3 6 6 5 10M46 30c-3 4-4 8-3 12" fill="none" stroke="var(--ku-danger)" stroke-width="1.6" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="g-box-ice" viewBox="0 0 80 60">
+    <path d="M16 18h40a4 4 0 0 1 4 4v23a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4V22a4 4 0 0 1 4-4z" fill="var(--pz-frost-2)" stroke="var(--pz-line)" stroke-width="1.6"/>
+    <path d="M12 30h48" stroke="var(--pz-line)" stroke-width="1.2" opacity=".6"/>
+    <g style="fill:none;stroke:var(--ku__sky-500);stroke-width:1.6;stroke-linecap:round">
+      <use href="#i-snow" x="18" y="10" width="14" height="14"/>
+      <use href="#i-snow" x="34" y="6" width="12" height="12"/>
+      <use href="#i-snow" x="46" y="12" width="12" height="12"/>
+    </g>
+    <path d="M20 44c3-4 7-4 10 0s7 4 10 0 7-4 10 0" fill="none" stroke="var(--pz-frost-line)" stroke-width="1.6" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="g-box-heavy" viewBox="0 0 80 60">
+    <path d="M16 20h48v26a3 3 0 0 1-3 3H19a3 3 0 0 1-3-3z" fill="var(--pz-carton)" stroke="var(--pz-line)" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M16 20l5-8h38l5 8" fill="var(--pz-carton-2)" stroke="var(--pz-line)" stroke-width="1.6" stroke-linejoin="round"/>
+    <text x="40" y="40" text-anchor="middle" font-size="13" font-weight="700" fill="var(--ku__ink-600)" font-family="var(--ku-font-body)">18 кг</text>
+    <path d="M8 26v16M8 42l-3-4M8 42l3-4M72 26v16M72 42l-3-4M72 42l3-4" fill="none" stroke="var(--ku-danger)" stroke-width="1.8" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="g-box-fragile" viewBox="0 0 80 60">
+    <path d="M18 22h44v24a3 3 0 0 1-3 3H21a3 3 0 0 1-3-3z" fill="var(--pz-carton)" stroke="var(--pz-line)" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M26 22l5-10h18l5 10" fill="var(--ku__flame-100)" stroke="var(--pz-line)" stroke-width="1.4" stroke-linejoin="round"/>
+    <path d="M31 12l4 10 5-10 5 10 4-10" fill="none" stroke="var(--pz-line)" stroke-width="1.2"/>
+    <g style="fill:none;stroke:var(--ku-danger);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round">
+      <use href="#i-alert" x="52" y="28" width="16" height="16"/>
+    </g>
+  </symbol>
+</defs></svg>
+
+<!-- ═══ ШАПКА: ЧАСЫ СМЕНЫ + ПРОГРЕСС ═══ -->
+<header class="ku-topbar">
+  <div class="ku-topbar__inner">
+    <span class="ku-topbar__brand"><svg class="ku-ico"><use href="#i-flame"/></svg> Приём поставки</span>
+    <div class="ku-topbar__spacer"></div>
+    <span class="pz-tick" id="pz-tick"></span>
+    <span class="ku-badge pz-clock" id="pz-clock"><svg class="ku-ico s"><use href="#i-clock"/></svg> 0 / 30 мин</span>
+    <span class="ku-progress__count" id="pz-step"></span>
+  </div>
+  <div class="ku-progress"><div class="ku-progress__bar" id="pz-bar"></div></div>
+</header>
+
+<main data-ku-course-nav>
+
+  <!-- ═══════════════ СТАРТ ═══════════════ -->
+  <div class="ku-page active" id="ku-page-start">
+    <section class="ku-section" style="background:var(--ku-grad-brand-soft);position:relative;overflow:hidden">
+      <span class="ku-bk-logo" role="img" aria-label="Burger King"></span>
+      <div class="ku-wrap">
+        <div class="ku-hero-row">
+          <div>
+            <span class="ku-eyebrow"><svg class="ku-ico s"><use href="#i-truck"/></svg> Тренажёр · 5–6 минут</span>
+            <div class="ku-space s"></div>
+            <h1 class="ku-display">Прими поставку правильно</h1>
+            <div class="ku-space s"></div>
+            <p class="ku-lead">В ресторан приехала поставка. Менеджер смены проверяет товары и заполняет накладную. Твоя задача — подготовить склад, перенести продукты и правильно разместить их на хранение.</p>
+          </div>
+          <!-- AI-ART: слот обложки. Положи файл assets/hero.webp|png|jpg —
+               он появится сам (ДС пробует расширения по очереди).
+               Промт для генерации: см. assets/ART-PROMPTS.md → «hero» -->
+          <img class="ku-hero-img" data-ku-hero alt="" hidden>
+        </div>
+      </div>
+    </section>
+
+    <section class="ku-section tight">
+      <div class="ku-wrap narrow">
+        <div class="ku-grid cols-2">
+          <div class="ku-card pad-l ku-reveal">
+            <div class="ku-icon-badge"><svg class="ku-ico"><use href="#i-clock"/></svg></div>
+            <div class="ku-space s"></div>
+            <h3 class="ku-h4">Часы смены идут по делу</h3>
+            <p class="ku-small ku-soft">Приёмку нужно закрыть за 30 минут. Часы в шапке двигаются не в реальном времени, а после каждого твоего решения: верный шаг — плановые минуты, ошибка — плюс 2 минуты на исправление.</p>
+          </div>
+          <div class="ku-card pad-l ku-reveal" style="--d:1">
+            <div class="ku-icon-badge"><svg class="ku-ico"><use href="#i-list-checks"/></svg></div>
+            <div class="ku-space s"></div>
+            <h3 class="ku-h4">Пять ситуаций подряд</h3>
+            <p class="ku-small ku-soft">Это не тест на знание правил, а одна рабочая смена. После каждого выбора ситуация продолжается: ошибка не заканчивает тренажёр — ты видишь последствие и исправляешь решение.</p>
+          </div>
+        </div>
+        <div class="ku-space m"></div>
+        <div class="ku-callout">
+          <span class="ku-callout__icon"><svg class="ku-ico l"><use href="#i-bulb"/></svg></span>
+          <div>
+            <div class="ku-callout__title">Что проверяем</div>
+            <p>Подготовку складских помещений, средства защиты, действия при повреждении упаковки, очерёдность переноса, FIFO и нормы складирования.</p>
+          </div>
+        </div>
+        <div class="ku-space l"></div>
+        <div class="ku-row center">
+          <button class="ku-btn primary l" onclick="pzStart()">Начать смену <svg class="ku-ico arrow"><use href="#i-right"/></svg></button>
+          <button class="ku-btn soft" id="pz-resume" hidden onclick="pzResume()"><svg class="ku-ico"><use href="#i-refresh"/></svg> <span id="pz-resume-text">Продолжить</span></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══════════════ СИТУАЦИЯ 1 · ПОДГОТОВКА КАМЕРЫ ═══════════════ -->
+  <div class="ku-page" id="ku-page-s1">
+    <section class="ku-section tight">
+      <div class="ku-wrap narrow">
+        <span class="ku-eyebrow">Ситуация 1</span>
+        <div class="ku-space s"></div>
+        <h2 class="ku-h1">Поставка уже приехала</h2>
+        <div class="ku-space m"></div>
+
+        <div class="ku-speech">
+          <div class="ku-speech__avatar">МС</div>
+          <div class="ku-speech__bubble">Машина с продуктами подъехала. Можно начинать разгрузку.</div>
+        </div>
+        <div class="ku-space m"></div>
+
+        <p class="ku-prose">Ты заходишь в морозильную камеру. <strong>Нажми на три точки</strong>, чтобы осмотреться.</p>
+        <div class="ku-space s"></div>
+
+        <!-- ── СЦЕНА: морозильная камера перед разгрузкой ──
+             Вектор на токенах. Если появится фото реальной камеры —
+             промт «freezer» в assets/ART-PROMPTS.md (AI-ART). -->
+        <div class="pz-scene" id="pz-scene-s1">
+          <svg viewBox="0 0 400 230" role="img" aria-label="Морозильная камера: полки заставлены коробками, одна коробка стоит в проходе">
+            <defs>
+              <symbol id="s1-crate" viewBox="0 0 32 34">
+                <rect x="1" y="1" width="30" height="32" rx="2" fill="var(--pz-carton)" stroke="var(--pz-line)" stroke-width="1.2"/>
+                <path d="M1 12h30M16 1v11" stroke="var(--pz-line)" stroke-width="1.1" fill="none"/>
+              </symbol>
+              <symbol id="s1-crate-cold" viewBox="0 0 32 34">
+                <rect x="1" y="1" width="30" height="32" rx="2" fill="var(--pz-frost-2)" stroke="var(--pz-line)" stroke-width="1.2"/>
+                <path d="M6 9h20M6 15h20" stroke="var(--pz-line)" stroke-width="1.1" opacity=".55" fill="none"/>
+              </symbol>
+            </defs>
+
+            <!-- стены и пол -->
+            <rect x="0" y="0" width="400" height="230" fill="var(--pz-frost)"/>
+            <g stroke="var(--pz-frost-2)" stroke-width="2">
+              <path d="M50 0v178M100 0v178M150 0v178M200 0v178M250 0v178M300 0v178M350 0v178"/>
+            </g>
+            <rect x="0" y="176" width="400" height="54" fill="var(--pz-frost-2)"/>
+            <g stroke="var(--pz-frost-3)" stroke-width="1.5">
+              <path d="M0 192h400M0 208h400M0 224h400"/>
+            </g>
+            <rect x="160" y="8" width="80" height="7" rx="3.5" fill="var(--pz-frost-3)"/>
+
+            <!-- табличка температуры -->
+            <rect x="168" y="24" width="66" height="22" rx="6" fill="var(--ku-card)" stroke="var(--pz-frost-line)" stroke-width="1.4"/>
+            <text x="201" y="39" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ku-text)" font-family="var(--ku-font-body)">−18 °C</text>
+
+            <!-- левый стеллаж -->
+            <g>
+              <rect x="14" y="26" width="6" height="152" fill="var(--pz-metal-2)"/>
+              <rect x="146" y="26" width="6" height="152" fill="var(--pz-metal-2)"/>
+              <rect x="12" y="68" width="142" height="5" rx="2" fill="var(--pz-metal-2)"/>
+              <rect x="12" y="118" width="142" height="5" rx="2" fill="var(--pz-metal-2)"/>
+              <rect x="12" y="168" width="142" height="5" rx="2" fill="var(--pz-metal-2)"/>
+              <use href="#s1-crate" x="22" y="38" width="28" height="30"/>
+              <use href="#s1-crate-cold" x="54" y="38" width="28" height="30"/>
+              <use href="#s1-crate" x="86" y="38" width="28" height="30"/>
+              <use href="#s1-crate" x="118" y="38" width="28" height="30"/>
+              <use href="#s1-crate" x="22" y="88" width="28" height="30"/>
+              <use href="#s1-crate-cold" x="54" y="84" width="28" height="34"/>
+              <use href="#s1-crate" x="86" y="90" width="28" height="28"/>
+              <use href="#s1-crate-cold" x="118" y="86" width="28" height="32"/>
+              <use href="#s1-crate" x="22" y="132" width="30" height="36"/>
+              <use href="#s1-crate-cold" x="56" y="136" width="30" height="32"/>
+              <use href="#s1-crate" x="90" y="134" width="26" height="34"/>
+              <!-- коробка с истекающим сроком -->
+              <g>
+                <use href="#s1-crate-cold" x="118" y="132" width="28" height="36"/>
+                <rect x="118" y="132" width="28" height="36" rx="2" fill="none" stroke="var(--ku-danger)" stroke-width="1.8"/>
+                <rect x="120" y="150" width="24" height="11" rx="2" fill="var(--ku-danger)"/>
+                <text x="132" y="159" text-anchor="middle" font-size="8" font-weight="700" fill="var(--ku__white)" font-family="var(--ku-font-body)">СРОК</text>
+              </g>
+            </g>
+
+            <!-- правый стеллаж -->
+            <g>
+              <rect x="250" y="26" width="6" height="152" fill="var(--pz-metal-2)"/>
+              <rect x="382" y="26" width="6" height="152" fill="var(--pz-metal-2)"/>
+              <rect x="248" y="68" width="142" height="5" rx="2" fill="var(--pz-metal-2)"/>
+              <rect x="248" y="118" width="142" height="5" rx="2" fill="var(--pz-metal-2)"/>
+              <rect x="248" y="168" width="142" height="5" rx="2" fill="var(--pz-metal-2)"/>
+              <use href="#s1-crate-cold" x="258" y="38" width="28" height="30"/>
+              <use href="#s1-crate" x="290" y="38" width="28" height="30"/>
+              <use href="#s1-crate" x="322" y="40" width="28" height="28"/>
+              <use href="#s1-crate-cold" x="354" y="38" width="28" height="30"/>
+              <use href="#s1-crate" x="258" y="86" width="28" height="32"/>
+              <use href="#s1-crate-cold" x="290" y="90" width="28" height="28"/>
+              <use href="#s1-crate" x="322" y="84" width="28" height="34"/>
+              <use href="#s1-crate" x="354" y="88" width="28" height="30"/>
+              <use href="#s1-crate-cold" x="258" y="134" width="30" height="34"/>
+              <use href="#s1-crate" x="292" y="132" width="30" height="36"/>
+              <use href="#s1-crate-cold" x="326" y="136" width="26" height="32"/>
+              <use href="#s1-crate" x="356" y="134" width="26" height="34"/>
+            </g>
+
+            <!-- коробка в проходе -->
+            <ellipse cx="204" cy="180" rx="30" ry="6" fill="var(--ku__ink-600)" opacity=".14"/>
+            <use href="#s1-crate" x="180" y="126" width="48" height="52"/>
+
+            <!-- иней -->
+            <g style="fill:none;stroke:var(--pz-frost-line);stroke-width:1.6;stroke-linecap:round" opacity=".8">
+              <use href="#i-snow" x="168" y="60" width="16" height="16"/>
+              <use href="#i-snow" x="222" y="88" width="12" height="12"/>
+              <use href="#i-snow" x="176" y="104" width="10" height="10"/>
+            </g>
+          </svg>
+
+          <button class="pz-pin" style="left:21%;top:23%"  data-pz-note="1" aria-label="Осмотреть полки">1</button>
+          <button class="pz-pin" style="left:51%;top:65%"  data-pz-note="2" aria-label="Осмотреть проход">2</button>
+          <button class="pz-pin" style="left:28.5%;top:57%" data-pz-note="3" aria-label="Осмотреть нижнюю полку">3</button>
+        </div>
+
+        <div class="pz-notes" id="pz-notes-s1">
+          <div class="pz-note" data-pz-note="1"><span class="pz-note__num">1</span>
+            <span><span class="pz-note__text">На полках почти нет свободного места.</span><span class="pz-note__hidden">Нажми точку 1 на сцене</span></span></div>
+          <div class="pz-note" data-pz-note="2"><span class="pz-note__num">2</span>
+            <span><span class="pz-note__text">Одна коробка стоит в проходе.</span><span class="pz-note__hidden">Нажми точку 2 на сцене</span></span></div>
+          <div class="pz-note" data-pz-note="3"><span class="pz-note__num">3</span>
+            <span><span class="pz-note__text">У продукта на нижней полке сегодня заканчивается срок годности.</span><span class="pz-note__hidden">Нажми точку 3 на сцене</span></span></div>
+        </div>
+        <div class="ku-space m"></div>
+
+        <div class="ku-exercise" data-ku-id="s1" data-pz-q="s1">
+          <div class="ku-exercise__label"><svg class="ku-ico s"><use href="#i-list-checks"/></svg> Как поступишь?</div>
+          <p class="ku-small ku-soft">Выбери одно действие. Часы смены пойдут дальше.</p>
+          <div class="ku-space s"></div>
+          <div class="ku-choices">
+            <button class="ku-choice" data-correct="0"
+              data-fb-title="Новые продукты некуда безопасно разместить."
+              data-fb-text="Если начать разгрузку сейчас, коробки окажутся в проходе или будут размещены с нарушениями. Сначала подготовь складское помещение.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Сразу начну переносить продукты, чтобы не терять время.</span>
+            </button>
+            <button class="ku-choice" data-correct="0"
+              data-fb-title="Подготовка выполнена не полностью."
+              data-fb-text="Одной свободной полки может не хватить. Проверь сроки годности и наведи порядок во всей зоне хранения.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Быстро освобожу одну полку, а остальное уберу после поставки.</span>
+            </button>
+            <button class="ku-choice" data-correct="1"
+              data-fb-title="Верно. Камера готова к поставке."
+              data-fb-text="Перед разгрузкой необходимо проверить сроки годности, освободить место и убрать всё, что мешает размещению товаров.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Проверю сроки годности, освобожу место и наведу порядок перед разгрузкой.</span>
+            </button>
+          </div>
+          <div class="ku-feedback" id="fb-s1"></div>
+        </div>
+
+        <div class="ku-row center" style="margin-top:var(--ku-space-l)" id="next-s1" hidden>
+          <button class="ku-btn primary l" onclick="pzNext()">Начать разгрузку <svg class="ku-ico arrow"><use href="#i-right"/></svg></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══════════════ СИТУАЦИЯ 2 · СРЕДСТВА ЗАЩИТЫ ═══════════════ -->
+  <div class="ku-page" id="ku-page-s2">
+    <section class="ku-section tight">
+      <div class="ku-wrap narrow">
+        <span class="ku-eyebrow">Ситуация 2</span>
+        <div class="ku-space s"></div>
+        <h2 class="ku-h1">Начинается разгрузка</h2>
+        <div class="ku-space m"></div>
+
+        <!-- ── СЦЕНА: машина у входа, товар выгружен ── -->
+        <div class="pz-scene">
+          <svg viewBox="0 0 400 170" role="img" aria-label="Машина с поставкой у входа, коробки выгружены на пол">
+            <rect x="0" y="0" width="400" height="170" fill="var(--ku-surface)"/>
+            <rect x="0" y="150" width="400" height="20" fill="var(--ku-surface-2)"/>
+            <path d="M0 150h400" stroke="var(--ku-border)" stroke-width="2"/>
+            <!-- кабина -->
+            <path d="M20 100h34l10-32h26v66H20z" fill="var(--pz-metal)" stroke="var(--pz-line)" stroke-width="1.6" stroke-linejoin="round"/>
+            <path d="M68 72h20v22H62z" fill="var(--pz-frost-2)" stroke="var(--pz-line)" stroke-width="1.4" stroke-linejoin="round"/>
+            <rect x="14" y="118" width="10" height="16" rx="2" fill="var(--pz-metal-2)"/>
+            <!-- фургон -->
+            <rect x="88" y="44" width="212" height="90" rx="4" fill="var(--ku-card)" stroke="var(--pz-line)" stroke-width="1.6"/>
+            <path d="M88 58h212M88 122h212" stroke="var(--pz-line)" stroke-width="1.1" opacity=".45"/>
+            <rect x="142" y="68" width="106" height="42" rx="5" fill="var(--ku__flame-100)" stroke="var(--pz-line)" stroke-width="1.4"/>
+            <text x="195" y="96" text-anchor="middle" font-size="17" font-weight="700" fill="var(--ku__ember-500)" font-family="var(--ku-font-display)">ПОСТАВКА</text>
+            <!-- открытая задняя дверь -->
+            <rect x="300" y="44" width="5" height="90" fill="var(--pz-metal-2)"/>
+            <path d="M305 50l28-12v98l-28-12z" fill="var(--pz-metal)" stroke="var(--pz-line)" stroke-width="1.4" stroke-linejoin="round"/>
+            <!-- колёса -->
+            <circle cx="52" cy="134" r="16" fill="var(--ku__ink-600)"/><circle cx="52" cy="134" r="6" fill="var(--pz-metal)"/>
+            <circle cx="248" cy="134" r="16" fill="var(--ku__ink-600)"/><circle cx="248" cy="134" r="6" fill="var(--pz-metal)"/>
+            <!-- выгруженные коробки -->
+            <use href="#g-box" x="342" y="100" width="50" height="50"/>
+            <use href="#g-box" x="348" y="64" width="38" height="38"/>
+          </svg>
+        </div>
+        <div class="ku-space m"></div>
+
+        <p class="ku-prose">В поставке находятся:</p>
+        <div class="ku-space s"></div>
+        <div class="pz-legend">
+          <span class="pz-legend__item"><svg viewBox="0 0 40 40"><use href="#g-bun"/></svg> Булочки</span>
+          <span class="pz-legend__item"><svg viewBox="0 0 40 40"><use href="#g-nugget"/></svg> Наггетсы</span>
+          <span class="pz-legend__item"><svg viewBox="0 0 40 40"><use href="#g-fries"/></svg> Картофель фри</span>
+          <span class="pz-legend__item"><svg viewBox="0 0 40 40"><use href="#g-cheese"/></svg> Сыр</span>
+          <span class="pz-legend__item"><svg viewBox="0 0 40 40"><use href="#g-sauce"/></svg> Соусы</span>
+          <span class="pz-legend__item"><svg viewBox="0 0 40 40"><use href="#g-dry"/></svg> Сухие товары</span>
+        </div>
+        <div class="ku-space m"></div>
+
+        <div class="ku-callout info">
+          <span class="ku-callout__icon"><svg class="ku-ico l"><use href="#i-snow"/></svg></span>
+          <div>
+            <div class="ku-callout__title">Ты идёшь в морозильную камеру</div>
+            <p>Там −18 °C. Работать без полного комплекта нельзя даже несколько минут.</p>
+          </div>
+        </div>
+        <div class="ku-space m"></div>
+
+        <div class="ku-exercise" data-ku-id="s2" data-pz-q="s2">
+          <div class="ku-exercise__label"><svg class="ku-ico s"><use href="#i-shield"/></svg> Что наденешь?</div>
+          <p class="ku-small ku-soft">Собери комплект для работы в морозильной камере.</p>
+          <div class="ku-space s"></div>
+          <div class="ku-choices">
+            <button class="ku-choice" data-correct="0"
+              data-fb-title="Комплект неполный."
+              data-fb-text="Для работы в морозильной камере также нужны варежки и шапка.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Куртку и перчатки.
+                <span class="pz-kit">
+                  <span class="pz-kit__item"><svg viewBox="0 0 48 48"><use href="#g-jacket"/></svg> Куртка</span>
+                  <span class="pz-kit__item"><svg viewBox="0 0 48 48"><use href="#g-gloves"/></svg> Перчатки</span>
+                </span>
+              </span>
+            </button>
+            <button class="ku-choice" data-correct="1"
+              data-fb-title="Верно. Можно начинать работу в морозильной камере."
+              data-fb-text="Куртка, перчатки, варежки и шапка — полный комплект для −18 °C.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Куртку, перчатки, варежки и шапку.
+                <span class="pz-kit">
+                  <span class="pz-kit__item"><svg viewBox="0 0 48 48"><use href="#g-jacket"/></svg> Куртка</span>
+                  <span class="pz-kit__item"><svg viewBox="0 0 48 48"><use href="#g-gloves"/></svg> Перчатки</span>
+                  <span class="pz-kit__item"><svg viewBox="0 0 48 48"><use href="#g-mittens"/></svg> Варежки</span>
+                  <span class="pz-kit__item"><svg viewBox="0 0 48 48"><use href="#g-hat"/></svg> Шапка</span>
+                </span>
+              </span>
+            </button>
+            <button class="ku-choice" data-correct="0"
+              data-fb-title="Этот комплект предназначен для сухого склада."
+              data-fb-text="Для морозильной камеры надень куртку, перчатки, варежки и шапку.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Перчатки и одноразовый халат.
+                <span class="pz-kit">
+                  <span class="pz-kit__item"><svg viewBox="0 0 48 48"><use href="#g-gloves"/></svg> Перчатки</span>
+                  <span class="pz-kit__item"><svg viewBox="0 0 48 48"><use href="#g-robe"/></svg> Халат</span>
+                </span>
+              </span>
+            </button>
+          </div>
+          <div class="ku-feedback" id="fb-s2"></div>
+        </div>
+
+        <div class="ku-row center" style="margin-top:var(--ku-space-l)" id="next-s2" hidden>
+          <button class="ku-btn primary l" onclick="pzNext()">Продолжить разгрузку <svg class="ku-ico arrow"><use href="#i-right"/></svg></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══════════════ СИТУАЦИЯ 3 · ПОВРЕЖДЕНИЕ ═══════════════ -->
+  <div class="ku-page" id="ku-page-s3">
+    <section class="ku-section tight">
+      <div class="ku-wrap narrow">
+        <span class="ku-eyebrow">Ситуация 3</span>
+        <div class="ku-space s"></div>
+        <h2 class="ku-h1">Ты заметил повреждение</h2>
+        <div class="ku-space m"></div>
+
+        <p class="ku-prose">Во время разгрузки ты видишь:</p>
+        <div class="ku-space s"></div>
+        <div class="ku-grid cols-4 gap-m">
+          <div class="pz-find ku-reveal">
+            <svg viewBox="0 0 80 60"><use href="#g-box-dent"/></svg>
+            <span class="pz-find__name">Наггетсы</span>
+            <span class="pz-find__tag">мятая коробка</span>
+          </div>
+          <div class="pz-find ku-reveal" style="--d:1">
+            <svg viewBox="0 0 80 60"><use href="#g-box-ice"/></svg>
+            <span class="pz-find__name">Картофель фри</span>
+            <span class="pz-find__tag">лёд на упаковке</span>
+          </div>
+          <div class="pz-find ku-reveal" style="--d:2">
+            <svg viewBox="0 0 80 60"><use href="#g-box-heavy"/></svg>
+            <span class="pz-find__name">Тяжёлая коробка</span>
+            <span class="pz-find__tag">одному не поднять</span>
+          </div>
+          <div class="pz-find ku-reveal" style="--d:3">
+            <svg viewBox="0 0 80 60"><use href="#g-box-fragile"/></svg>
+            <span class="pz-find__name">Рожки</span>
+            <span class="pz-find__tag">хрупкий товар</span>
+          </div>
+        </div>
+        <div class="ku-space m"></div>
+
+        <div class="ku-speech">
+          <div class="ku-speech__avatar">К</div>
+          <div class="ku-speech__bubble">Время идёт! Давай быстрее разнесём товары по складам, потом разберёмся.</div>
+        </div>
+        <div class="ku-space m"></div>
+
+        <div class="ku-exercise" data-ku-id="s3" data-pz-q="s3">
+          <div class="ku-exercise__label"><svg class="ku-ico s"><use href="#i-alert"/></svg> Что сделаешь в первую очередь?</div>
+          <div class="ku-space s"></div>
+          <div class="ku-choices">
+            <button class="ku-choice" data-correct="0"
+              data-fb-title="Не переупаковывай продукт самостоятельно."
+              data-fb-text="Мятая, рваная, промокшая коробка или лёд на упаковке могут указывать на повреждение продукта или нарушение условий хранения.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Переложу продукты из повреждённых коробок в целые и продолжу работу.</span>
+            </button>
+            <button class="ku-choice" data-correct="0"
+              data-fb-title="О повреждении нужно сообщить сразу."
+              data-fb-text="Менеджер смены должен принять решение до размещения товара на хранение.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Сначала отнесу все товары на хранение, а потом расскажу о повреждениях.</span>
+            </button>
+            <button class="ku-choice" data-correct="1"
+              data-fb-title="Верно. Менеджер проверит товар и примет решение."
+              data-fb-text="Повреждённая упаковка — вопрос менеджера смены, а не того, кто разгружает.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Сообщу Менеджеру смены о повреждённых упаковках.</span>
+            </button>
+          </div>
+          <div class="ku-feedback" id="fb-s3"></div>
+        </div>
+
+        <div class="ku-row center" style="margin-top:var(--ku-space-l)" id="next-s3" hidden>
+          <button class="ku-btn primary l" onclick="pzNext()">Дальше <svg class="ku-ico arrow"><use href="#i-right"/></svg></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══════════════ СИТУАЦИЯ 3 · ПРОДОЛЖЕНИЕ ═══════════════ -->
+  <div class="ku-page" id="ku-page-s3b">
+    <section class="ku-section tight">
+      <div class="ku-wrap narrow">
+        <span class="ku-eyebrow">Ситуация 3 · продолжение</span>
+        <div class="ku-space s"></div>
+        <h2 class="ku-h1">Остались тяжёлая коробка и рожки</h2>
+        <div class="ku-space m"></div>
+
+        <div class="ku-speech">
+          <div class="ku-speech__avatar">МС</div>
+          <div class="ku-speech__bubble">Повреждённые упаковки я проверю сам. Заканчивай перенос остального.</div>
+        </div>
+        <div class="ku-space m"></div>
+
+        <div class="ku-grid cols-2 gap-m">
+          <div class="pz-find">
+            <svg viewBox="0 0 80 60"><use href="#g-box-heavy"/></svg>
+            <span class="pz-find__name">Коробка 18 кг</span>
+            <span class="pz-find__tag">переносить вдвоём</span>
+          </div>
+          <div class="pz-find">
+            <svg viewBox="0 0 80 60"><use href="#g-box-fragile"/></svg>
+            <span class="pz-find__name">Рожки</span>
+            <span class="pz-find__tag">нельзя бросать</span>
+          </div>
+        </div>
+        <div class="ku-space m"></div>
+
+        <div class="ku-exercise" data-ku-id="s3b" data-pz-q="s3b">
+          <div class="ku-exercise__label"><svg class="ku-ico s"><use href="#i-users"/></svg> Как перенесёшь оставшиеся коробки?</div>
+          <div class="ku-space s"></div>
+          <div class="ku-choices">
+            <button class="ku-choice" data-correct="0"
+              data-fb-title="Не переноси тяжёлый товар один."
+              data-fb-text="Это может привести к травме или падению коробки.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Подниму тяжёлую коробку один, чтобы не задерживать приёмку.</span>
+            </button>
+            <button class="ku-choice" data-correct="1"
+              data-fb-title="Верно."
+              data-fb-text="Тяжёлые коробки переносят вместе с коллегой, а хрупкий товар нельзя бросать.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Позову коллегу для тяжёлой коробки, а хрупкие рожки перенесу аккуратно.</span>
+            </button>
+            <button class="ku-choice" data-correct="0"
+              data-fb-title="Тяжёлая коробка всё равно останется в зоне разгрузки."
+              data-fb-text="Позови коллегу и перенесите её безопасно.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Сначала перенесу лёгкие коробки, а тяжёлую оставлю до конца разгрузки.</span>
+            </button>
+          </div>
+          <div class="ku-feedback" id="fb-s3b"></div>
+        </div>
+
+        <div class="ku-row center" style="margin-top:var(--ku-space-l)" id="next-s3b" hidden>
+          <button class="ku-btn primary l" onclick="pzNext()">К очерёдности переноса <svg class="ku-ico arrow"><use href="#i-right"/></svg></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══════════════ СИТУАЦИЯ 4 · ОЧЕРЁДНОСТЬ ═══════════════ -->
+  <div class="ku-page" id="ku-page-s4">
+    <section class="ku-section tight">
+      <div class="ku-wrap narrow">
+        <span class="ku-eyebrow">Ситуация 4</span>
+        <div class="ku-space s"></div>
+        <h2 class="ku-h1">Выбери порядок</h2>
+        <div class="ku-space m"></div>
+
+        <p class="ku-prose">Товары проверены. До завершения приёмки осталось мало времени. Перед тобой шесть позиций и три зоны хранения.</p>
+        <div class="ku-space s"></div>
+        <div class="pz-legend">
+          <span class="pz-legend__item"><svg viewBox="0 0 24 24" style="fill:none;stroke:var(--ku__sky-500);stroke-width:2;stroke-linecap:round"><use href="#i-snow"/></svg> Морозильная камера −18 °C</span>
+          <span class="pz-legend__item"><svg viewBox="0 0 24 24" style="fill:none;stroke:var(--ku__green-500);stroke-width:2;stroke-linecap:round"><use href="#i-thermo"/></svg> Холодильник +2…+4 °C</span>
+          <span class="pz-legend__item"><svg viewBox="0 0 24 24" style="fill:none;stroke:var(--ku__ink-400);stroke-width:2;stroke-linecap:round"><use href="#i-box"/></svg> Сухой склад</span>
+        </div>
+        <div class="ku-space m"></div>
+
+        <div class="ku-exercise" data-ku-id="s4" data-pz-q="s4">
+          <div class="ku-exercise__label"><svg class="ku-ico s"><use href="#i-layers"/></svg> Собери очередь переноса</div>
+          <p class="ku-small ku-soft">Перетащи позиции или двигай стрелками: первая строка — то, что переносим первым.</p>
+          <div class="ku-space s"></div>
+
+          <!-- Порядок-эталон: 0 булочки · 1 наггетсы · 2 фри · 3 сыр · 4 соусы · 5 сухие -->
+          <div class="ku-sortable" id="pz-order" data-correct="0,1,2,3,4,5">
+            <div class="ku-sort-item" data-idx="3">
+              <span class="ku-sort-handle"><svg class="ku-ico"><use href="#i-grip"/></svg></span>
+              <span class="ku-sort-item__num">1</span>
+              <svg class="pz-sort-icon" viewBox="0 0 40 40"><use href="#g-cheese"/></svg>
+              <span class="pz-sort-body"><span class="pz-sort-name">Сыр</span><span class="pz-sort-zone">холодильник +2…+4 °C</span></span>
+              <span class="pz-move"><button type="button" data-pz-move="up" aria-label="Выше"><svg class="ku-ico"><use href="#i-up"/></svg></button><button type="button" data-pz-move="down" aria-label="Ниже"><svg class="ku-ico"><use href="#i-down"/></svg></button></span>
+            </div>
+            <div class="ku-sort-item" data-idx="5">
+              <span class="ku-sort-handle"><svg class="ku-ico"><use href="#i-grip"/></svg></span>
+              <span class="ku-sort-item__num">2</span>
+              <svg class="pz-sort-icon" viewBox="0 0 40 40"><use href="#g-dry"/></svg>
+              <span class="pz-sort-body"><span class="pz-sort-name">Сухие товары</span><span class="pz-sort-zone">сухой склад</span></span>
+              <span class="pz-move"><button type="button" data-pz-move="up" aria-label="Выше"><svg class="ku-ico"><use href="#i-up"/></svg></button><button type="button" data-pz-move="down" aria-label="Ниже"><svg class="ku-ico"><use href="#i-down"/></svg></button></span>
+            </div>
+            <div class="ku-sort-item" data-idx="0">
+              <span class="ku-sort-handle"><svg class="ku-ico"><use href="#i-grip"/></svg></span>
+              <span class="ku-sort-item__num">3</span>
+              <svg class="pz-sort-icon" viewBox="0 0 40 40"><use href="#g-bun"/></svg>
+              <span class="pz-sort-body"><span class="pz-sort-name">Булочки</span><span class="pz-sort-zone">морозильная камера −18 °C</span></span>
+              <span class="pz-move"><button type="button" data-pz-move="up" aria-label="Выше"><svg class="ku-ico"><use href="#i-up"/></svg></button><button type="button" data-pz-move="down" aria-label="Ниже"><svg class="ku-ico"><use href="#i-down"/></svg></button></span>
+            </div>
+            <div class="ku-sort-item" data-idx="4">
+              <span class="ku-sort-handle"><svg class="ku-ico"><use href="#i-grip"/></svg></span>
+              <span class="ku-sort-item__num">4</span>
+              <svg class="pz-sort-icon" viewBox="0 0 40 40"><use href="#g-sauce"/></svg>
+              <span class="pz-sort-body"><span class="pz-sort-name">Соусы</span><span class="pz-sort-zone">холодильник +2…+4 °C</span></span>
+              <span class="pz-move"><button type="button" data-pz-move="up" aria-label="Выше"><svg class="ku-ico"><use href="#i-up"/></svg></button><button type="button" data-pz-move="down" aria-label="Ниже"><svg class="ku-ico"><use href="#i-down"/></svg></button></span>
+            </div>
+            <div class="ku-sort-item" data-idx="2">
+              <span class="ku-sort-handle"><svg class="ku-ico"><use href="#i-grip"/></svg></span>
+              <span class="ku-sort-item__num">5</span>
+              <svg class="pz-sort-icon" viewBox="0 0 40 40"><use href="#g-fries"/></svg>
+              <span class="pz-sort-body"><span class="pz-sort-name">Картофель фри</span><span class="pz-sort-zone">морозильная камера −18 °C</span></span>
+              <span class="pz-move"><button type="button" data-pz-move="up" aria-label="Выше"><svg class="ku-ico"><use href="#i-up"/></svg></button><button type="button" data-pz-move="down" aria-label="Ниже"><svg class="ku-ico"><use href="#i-down"/></svg></button></span>
+            </div>
+            <div class="ku-sort-item" data-idx="1">
+              <span class="ku-sort-handle"><svg class="ku-ico"><use href="#i-grip"/></svg></span>
+              <span class="ku-sort-item__num">6</span>
+              <svg class="pz-sort-icon" viewBox="0 0 40 40"><use href="#g-nugget"/></svg>
+              <span class="pz-sort-body"><span class="pz-sort-name">Наггетсы</span><span class="pz-sort-zone">морозильная камера −18 °C</span></span>
+              <span class="pz-move"><button type="button" data-pz-move="up" aria-label="Выше"><svg class="ku-ico"><use href="#i-up"/></svg></button><button type="button" data-pz-move="down" aria-label="Ниже"><svg class="ku-ico"><use href="#i-down"/></svg></button></span>
+            </div>
+          </div>
+
+          <div class="ku-space s"></div>
+          <button class="ku-btn primary s" id="pz-check-s4" onclick="pzCheckOrder()"><svg class="ku-ico"><use href="#i-check"/></svg> Проверить очерёдность</button>
+          <div class="ku-feedback" id="fb-s4"></div>
+        </div>
+
+        <div class="ku-row center" style="margin-top:var(--ku-space-l)" id="next-s4" hidden>
+          <button class="ku-btn primary l" onclick="pzNext()">К размещению <svg class="ku-ico arrow"><use href="#i-right"/></svg></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══════════════ СИТУАЦИЯ 5 · РАЗМЕЩЕНИЕ (FIFO) ═══════════════ -->
+  <div class="ku-page" id="ku-page-s5">
+    <section class="ku-section tight">
+      <div class="ku-wrap narrow">
+        <span class="ku-eyebrow">Ситуация 5</span>
+        <div class="ku-space s"></div>
+        <h2 class="ku-h1">Размести продукты на хранение</h2>
+        <div class="ku-space m"></div>
+
+        <p class="ku-prose">Все товары перенесены в камеры. На полках осталось разместить две партии одного продукта. На верхней полке уже стоит тяжёлая коробка.</p>
+        <div class="ku-space m"></div>
+
+        <div class="ku-exercise" data-ku-id="s5" data-pz-q="s5">
+          <div class="ku-exercise__label"><svg class="ku-ico s"><use href="#i-tag"/></svg> Расставь по полкам</div>
+          <p class="ku-small ku-soft">Перетащи коробки в нужные места — и не забудь про табличку.</p>
+          <div class="ku-space s"></div>
+
+          <div data-ku-dnd>
+            <div class="ku-zone__label"><svg class="ku-ico s"><use href="#i-box"/></svg> Ждут размещения</div>
+            <div class="ku-pool" id="pz-pool">
+              <span class="ku-chip pz-box-chip" id="chip-a" data-key="a"><svg viewBox="0 0 24 24" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><use href="#i-box"/></svg> Партия А <small>· срок завтра</small></span>
+              <span class="ku-chip pz-box-chip" id="chip-b" data-key="b"><svg viewBox="0 0 24 24" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><use href="#i-box"/></svg> Партия Б <small>· срок через 5 дней</small></span>
+            </div>
+            <div class="ku-space s"></div>
+
+            <div class="pz-rack">
+              <div class="pz-rack__row">
+                <div class="pz-shelf">
+                  <div class="ku-zone">
+                    <div class="ku-zone__label">Верхняя полка · ближе к краю</div>
+                    <div class="ku-zone__drop" id="z-near">
+                      <span class="ku-chip pz-box-chip" id="chip-heavy" data-key="heavy"><svg viewBox="0 0 24 24" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round"><use href="#i-box"/></svg> Коробка <small>· 18 кг</small></span>
+                    </div>
+                  </div>
+                </div>
+                <div class="pz-shelf">
+                  <div class="ku-zone">
+                    <div class="ku-zone__label">Верхняя полка · вглубь</div>
+                    <div class="ku-zone__drop" id="z-far"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="pz-shelf">
+                <div class="ku-zone">
+                  <div class="ku-zone__label">Нижняя полка</div>
+                  <div class="ku-zone__drop" id="z-low"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ku-space m"></div>
+          <p class="ku-small ku-soft">Кому повесишь табличку «Использовать в первую очередь»?</p>
+          <div class="ku-space"></div>
+          <div class="pz-tagrow" id="pz-tagrow">
+            <button class="pz-tag" type="button" data-pz-tag="a" aria-pressed="false"><svg class="ku-ico s"><use href="#i-tag"/></svg> Партии А</button>
+            <button class="pz-tag" type="button" data-pz-tag="b" aria-pressed="false"><svg class="ku-ico s"><use href="#i-tag"/></svg> Партии Б</button>
+            <button class="pz-tag" type="button" data-pz-tag="none" aria-pressed="false"><svg class="ku-ico s"><use href="#i-x"/></svg> Табличка не нужна</button>
+          </div>
+
+          <div class="ku-space s"></div>
+          <button class="ku-btn primary s" id="pz-check-s5" onclick="pzCheckPlace()"><svg class="ku-ico"><use href="#i-check"/></svg> Проверить размещение</button>
+          <div class="ku-feedback" id="fb-s5"></div>
+        </div>
+
+        <div class="ku-row center" style="margin-top:var(--ku-space-l)" id="next-s5" hidden>
+          <button class="ku-btn primary l" onclick="pzNext()">К финальной проверке <svg class="ku-ico arrow"><use href="#i-right"/></svg></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══════════════ ФИНАЛЬНАЯ ПРОВЕРКА ═══════════════ -->
+  <div class="ku-page" id="ku-page-s6">
+    <section class="ku-section tight">
+      <div class="ku-wrap narrow">
+        <span class="ku-eyebrow">Финальная проверка</span>
+        <div class="ku-space s"></div>
+        <h2 class="ku-h1">Последний обход камеры</h2>
+        <div class="ku-space m"></div>
+
+        <p class="ku-prose">После размещения продуктов ты замечаешь три вещи.</p>
+        <div class="ku-space s"></div>
+
+        <!-- ── СЦЕНА: нарушения складирования + перепад температуры ── -->
+        <div class="pz-scene">
+          <svg viewBox="0 0 400 200" role="img" aria-label="Коробка вплотную к стене, соседние упаковки соприкасаются, на индикаторе камеры перепад температуры">
+            <rect x="0" y="0" width="400" height="200" fill="var(--pz-frost)"/>
+            <rect x="0" y="158" width="400" height="42" fill="var(--pz-frost-2)"/>
+            <!-- стена -->
+            <rect x="0" y="0" width="26" height="200" fill="var(--pz-metal)"/>
+            <g stroke="var(--pz-metal-2)" stroke-width="1.4">
+              <path d="M0 20h26M0 50h26M0 80h26M0 110h26M0 140h26M0 170h26"/>
+            </g>
+            <!-- 1. коробка вплотную к стене -->
+            <rect x="26" y="96" width="62" height="62" rx="3" fill="var(--pz-carton)" stroke="var(--pz-line)" stroke-width="1.6"/>
+            <path d="M26 116h62M57 96v62" stroke="var(--pz-line)" stroke-width="1.2"/>
+            <path d="M26 86v-14M22 74l4-4 4 4" stroke="var(--ku-danger)" stroke-width="2" fill="none" stroke-linecap="round"/>
+            <text x="34" y="66" font-size="11" font-weight="700" fill="var(--ku-danger)" font-family="var(--ku-font-body)">0 см до стены</text>
+            <circle cx="20" cy="132" r="9" fill="var(--ku-danger)"/>
+            <text x="20" y="136" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ku__white)" font-family="var(--ku-font-body)">1</text>
+
+            <!-- 2. упаковки соприкасаются -->
+            <rect x="140" y="100" width="58" height="58" rx="3" fill="var(--pz-carton)" stroke="var(--pz-line)" stroke-width="1.6"/>
+            <rect x="198" y="100" width="58" height="58" rx="3" fill="var(--pz-frost-2)" stroke="var(--pz-line)" stroke-width="1.6"/>
+            <path d="M198 92v-18" stroke="var(--ku-danger)" stroke-width="2" stroke-linecap="round"/>
+            <path d="M186 82h24" stroke="var(--ku-danger)" stroke-width="2" stroke-linecap="round"/>
+            <text x="198" y="70" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ku-danger)" font-family="var(--ku-font-body)">упаковки касаются</text>
+            <circle cx="198" cy="170" r="9" fill="var(--ku-danger)"/>
+            <text x="198" y="174" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ku__white)" font-family="var(--ku-font-body)">2</text>
+
+            <!-- 3. индикатор камеры -->
+            <rect x="286" y="30" width="102" height="86" rx="10" fill="var(--ku__ink-700)" stroke="var(--pz-line)" stroke-width="1.4"/>
+            <text x="337" y="58" text-anchor="middle" font-size="22" font-weight="700" fill="var(--ku__amber-400)" font-family="var(--ku-font-body)">−9 °C</text>
+            <path d="M296 100l14 0 10-2 10-22 12-4 12 2 12 0" fill="none" stroke="var(--ku__amber-400)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M296 104h84" stroke="var(--ku__cream-100)" stroke-width="1" opacity=".35"/>
+            <text x="337" y="112" text-anchor="middle" font-size="8" letter-spacing="1" fill="var(--ku__cream-100)" opacity=".7" font-family="var(--ku-font-body)">НОРМА −18 °C</text>
+            <circle cx="286" cy="126" r="9" fill="var(--ku-danger)"/>
+            <text x="286" y="130" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ku__white)" font-family="var(--ku-font-body)">3</text>
+          </svg>
+          <span class="pz-scene__cap">Коробка у стены · упаковки вплотную · перепад температуры</span>
+        </div>
+        <div class="ku-space m"></div>
+
+        <div class="ku-exercise" data-ku-id="s6" data-pz-q="s6">
+          <div class="ku-exercise__label"><svg class="ku-ico s"><use href="#i-eye"/></svg> Что нужно сделать?</div>
+          <div class="ku-space s"></div>
+          <div class="ku-choices">
+            <button class="ku-choice" data-correct="0"
+              data-fb-title="Размещение исправлено, но перепад температуры нельзя откладывать."
+              data-fb-text="Он может повлиять на безопасность всей продукции в камере.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Отодвинуть коробки, а изменение температуры проверить в конце смены.</span>
+            </button>
+            <button class="ku-choice" data-correct="0"
+              data-fb-title="Температура важна, но нормы складирования тоже обязательны."
+              data-fb-text="Между упаковками и до стены должно оставаться не менее 5 сантиметров.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Сообщить только о температуре — расстояние между коробками неважно.</span>
+            </button>
+            <button class="ku-choice" data-correct="1"
+              data-fb-title="Верно. Поставка размещена безопасно."
+              data-fb-text="Не менее 5 сантиметров между упаковками и до стены, а о перепаде температуры менеджер должен узнать сразу.">
+              <span class="ku-choice__marker"><svg class="ku-ico s"><use href="#i-check"/></svg></span>
+              <span class="ku-choice__body">Оставить расстояние между упаковками и стеной и сразу сообщить Менеджеру о перепаде температуры.</span>
+            </button>
+          </div>
+          <div class="ku-feedback" id="fb-s6"></div>
+        </div>
+
+        <div class="ku-row center" style="margin-top:var(--ku-space-l)" id="next-s6" hidden>
+          <button class="ku-btn primary l" onclick="pzNext()">Закрыть приёмку <svg class="ku-ico arrow"><use href="#i-right"/></svg></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══════════════ ФИНАЛ ═══════════════ -->
+  <div class="ku-page" id="ku-page-finish">
+    <section class="ku-section">
+      <div class="ku-wrap narrow ku-center">
+        <div class="ku-icon-badge solid" style="margin-inline:auto"><svg class="ku-ico"><use href="#i-trophy"/></svg></div>
+        <div class="ku-space s"></div>
+        <h2 class="ku-h1">Поставка принята!</h2>
+        <p class="ku-lead ku-mx-auto" id="pz-final-lead">Приёмка закрыта.</p>
+        <div class="ku-space m"></div>
+
+        <div class="pz-metrics">
+          <div class="ku-stat">
+            <div class="ku-stat__icon"><svg class="ku-ico l"><use href="#i-clock"/></svg></div>
+            <div class="ku-stat__num" id="pz-final-time">—</div>
+            <div class="ku-stat__label">минут из 30 на приёмку</div>
+          </div>
+          <div class="ku-stat">
+            <div class="ku-stat__icon"><svg class="ku-ico l"><use href="#i-check-check"/></svg></div>
+            <div class="ku-stat__num" id="pz-final-first">—</div>
+            <div class="ku-stat__label">из 7 решений — верно с первого раза</div>
+          </div>
+        </div>
+        <div class="ku-space m"></div>
+
+        <div class="ku-card pad-l" style="text-align:left">
+          <div class="ku-exercise__label"><svg class="ku-ico s"><use href="#i-list-checks"/></svg> Ты выполнил ключевые действия</div>
+          <div class="ku-space s"></div>
+          <div class="pz-done">
+            <div class="pz-done__item"><svg class="ku-ico"><use href="#i-circle-check"/></svg> Подготовил складские помещения</div>
+            <div class="pz-done__item"><svg class="ku-ico"><use href="#i-circle-check"/></svg> Подобрал средства защиты</div>
+            <div class="pz-done__item"><svg class="ku-ico"><use href="#i-circle-check"/></svg> Сообщил о повреждённых упаковках</div>
+            <div class="pz-done__item"><svg class="ku-ico"><use href="#i-circle-check"/></svg> Перенёс товары в правильном порядке</div>
+            <div class="pz-done__item" id="pz-done-time"><svg class="ku-ico"><use href="#i-circle-check"/></svg> Уложился в 30 минут</div>
+            <div class="pz-done__item"><svg class="ku-ico"><use href="#i-circle-check"/></svg> Соблюдал FIFO и нормы складирования</div>
+            <div class="pz-done__item"><svg class="ku-ico"><use href="#i-circle-check"/></svg> Сообщил о перепаде температуры</div>
+          </div>
+        </div>
+        <div class="ku-space m"></div>
+
+        <div class="ku-callout" style="text-align:left">
+          <span class="ku-callout__icon"><svg class="ku-ico l"><use href="#i-bulb"/></svg></span>
+          <div>
+            <div class="ku-callout__title">Главное правило</div>
+            <p>Сначала подготовь место, затем сохрани холодовую цепь и размести продукты так, чтобы первой использовалась партия с ближайшим окончанием срока годности.</p>
+          </div>
+        </div>
+        <div class="ku-space l"></div>
+
+        <button class="ku-btn primary l" data-ku-complete>
+          <svg class="ku-ico"><use href="#i-check"/></svg> Завершить тренажёр
+        </button>
+        <div class="ku-space s"></div>
+        <button class="ku-btn ghost" onclick="pzRestart()"><svg class="ku-ico"><use href="#i-refresh"/></svg> Пройти ещё раз</button>
+        <p class="ku-caption" style="margin-top:0.8em">Кнопка передаёт в LMS статус «Пройден».</p>
+      </div>
+    </section>
+  </div>
+
+</main>
+
+<script src="js/kuds.js"></script>
+<script src="js/ku-scorm.js"></script>
+<script>
+/* ══════════════════════════════════════════════════════════════════════
+   ЛОГИКА ТРЕНАЖЁРА
+   ──────────────────────────────────────────────────────────────────────
+   Что здесь: часы смены, переходы между ситуациями, свои проверки с
+   пословной обратной связью из сценария, восстановление прогресса.
+   Чего здесь НЕТ: SCORM — им занимается js/ku-scorm.js (docs/SCORM.md).
+   ══════════════════════════════════════════════════════════════════════ */
+(function () {
+  "use strict";
+
+  /* Плановые минуты на каждое решение: чистое прохождение = 26 из 30.
+     Ошибка добавляет PENALTY — цена исправления, а не наказание. */
+  var STEPS = [
+    { id: "s1",  label: "Ситуация 1 из 5",  min: 5 },
+    { id: "s2",  label: "Ситуация 2 из 5",  min: 3 },
+    { id: "s3",  label: "Ситуация 3 из 5",  min: 4 },
+    { id: "s3b", label: "Ситуация 3 · продолжение", min: 4 },
+    { id: "s4",  label: "Ситуация 4 из 5",  min: 5 },
+    { id: "s5",  label: "Ситуация 5 из 5",  min: 3 },
+    { id: "s6",  label: "Финальная проверка", min: 2 }
+  ];
+  var PENALTY = 2, LIMIT = 30;
+  var st = { minutes: 0, first: 0, solved: {}, tried: {}, tag: null };
+  var tickTimer = null;
+
+  function $(id) { return document.getElementById(id); }
+  function step(id) { for (var i = 0; i < STEPS.length; i++) if (STEPS[i].id === id) return STEPS[i]; return null; }
+  function stepIndex(id) { for (var i = 0; i < STEPS.length; i++) if (STEPS[i].id === id) return i; return -1; }
+
+  /* ══ ЧАСЫ СМЕНЫ ═══════════════════════════════════════════════════ */
+  function renderClock() {
+    var c = $("pz-clock");
+    c.innerHTML = '<svg class="ku-ico s"><use href="#i-clock"/></svg> ' + st.minutes + " / 30 мин";
+    c.classList.toggle("warn", st.minutes >= 24 && st.minutes <= LIMIT);
+    c.classList.toggle("over", st.minutes > LIMIT);
+    $("pz-bar").style.width = Math.min(100, (st.minutes / LIMIT) * 100) + "%";
+  }
+  function addMinutes(n, penalty) {
+    st.minutes += n;
+    var tick = $("pz-tick");
+    tick.textContent = "+" + n + " мин";
+    tick.classList.toggle("plus", !!penalty);
+    tick.classList.add("show");
+    clearTimeout(tickTimer);
+    tickTimer = setTimeout(function () { tick.classList.remove("show"); }, 2400);
+    renderClock();
+  }
+
+  /* ══ НАВИГАЦИЯ ПО СИТУАЦИЯМ ═══════════════════════════════════════ */
+  function goStep(i) {
+    if (i >= STEPS.length) return goFinish();
+    $("pz-step").textContent = STEPS[i].label;
+    kuNavigate(STEPS[i].id);
+    save();
+  }
+  function goFinish() {
+    renderFinish();
+    $("pz-step").textContent = "Приёмка закрыта";
+    kuNavigate("finish");
+    save();
+  }
+  window.pzStart = function () { goStep(0); };
+  window.pzNext = function () {
+    var page = document.querySelector(".ku-page.active");
+    var id = page ? page.id.replace("ku-page-", "") : "";
+    goStep(stepIndex(id) + 1);
+  };
+  window.pzResume = function () {
+    for (var i = 0; i < STEPS.length; i++) if (!st.solved[STEPS[i].id]) return goStep(i);
+    goFinish();
+  };
+
+  /* ══ ОБРАТНАЯ СВЯЗЬ (docs/MECHANICS.md §3) ════════════════════════ */
+  function feedback(id, ok, title, text) {
+    var fb = $(id);
+    if (!fb) return;
+    fb.className = "ku-feedback show " + (ok ? "correct" : "incorrect");
+    fb.innerHTML = '<svg class="ku-ico"><use href="#' + (ok ? "i-circle-check" : "i-circle-alert") + '"/></svg>' +
+      "<span><strong>" + title + "</strong> " + text + "</span>";
+  }
+
+  /* Решение принято: плановые минуты, прогресс, кнопка «Дальше». */
+  function solve(qid, response) {
+    if (st.solved[qid]) return;
+    st.solved[qid] = true;
+    if (!st.tried[qid]) st.first++;
+    addMinutes(step(qid).min, false);
+    var ex = document.querySelector('[data-pz-q="' + qid + '"]');
+    if (ex) ex.querySelectorAll(".ku-choice").forEach(function (b) { b.disabled = true; });
+    var next = $("next-" + qid);
+    if (next) next.hidden = false;
+    if (window.KU) {
+      KU.progress.markDone(qid);
+      KU.lms.interaction(qid, response || "ok", "correct");
+    }
+    save();
+  }
+  function fail(qid) {
+    st.tried[qid] = true;
+    addMinutes(PENALTY, true);
+    if (window.KU) KU.lms.interaction(qid, "ошибка", "wrong");
+    save();
+  }
+
+  /* ══ ВЫБОР ВАРИАНТА ═══════════════════════════════════════════════
+     Подсветку .correct/.wrong ставит kuds.js (словарь состояний ДС),
+     здесь — разбор из сценария, минуты и переход. */
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest(".ku-choice");
+    if (!btn || btn.disabled) return;
+    var ex = btn.closest("[data-pz-q]");
+    if (!ex) return;
+    var qid = ex.getAttribute("data-pz-q");
+    if (st.solved[qid]) return;
+    var ok = btn.getAttribute("data-correct") === "1";
+    feedback("fb-" + qid, ok, btn.getAttribute("data-fb-title"), btn.getAttribute("data-fb-text"));
+    if (ok) {
+      solve(qid, btn.querySelector(".ku-choice__body").textContent.trim().slice(0, 120));
+    } else {
+      btn.disabled = true;          // отклонённый вариант гаснет, экран живёт
+      fail(qid);
+    }
+  });
+
+  /* ══ ТОЧКИ ОСМОТРА (ситуация 1) ═══════════════════════════════════ */
+  document.addEventListener("click", function (e) {
+    var pin = e.target.closest(".pz-pin");
+    if (!pin || pin.classList.contains("correct")) return;
+    pin.classList.add("correct");
+    pin.innerHTML = '<svg class="ku-ico s"><use href="#i-check"/></svg>';
+    var note = document.querySelector('.pz-note[data-pz-note="' + pin.getAttribute("data-pz-note") + '"]');
+    if (note) note.classList.add("visible");
+  });
+
+  /* ══ СИТУАЦИЯ 4 · ОЧЕРЁДНОСТЬ ════════════════════════════════════
+     Эталон: 0 булочки · 1 наггетсы · 2 фри · 3 сыр · 4 соусы · 5 сухие.
+     Зоны: 0–2 морозильная, 3–4 холодильник, 5 сухой склад. */
+  var list = null;
+  function zoneOf(i) { return i <= 2 ? 0 : (i <= 4 ? 1 : 2); }
+  function renumber() {
+    if (!list) return;
+    var items = list.querySelectorAll(".ku-sort-item");
+    items.forEach(function (el, i) {
+      el.querySelector(".ku-sort-item__num").textContent = i + 1;
+      el.querySelector('[data-pz-move="up"]').disabled = i === 0;
+      el.querySelector('[data-pz-move="down"]').disabled = i === items.length - 1;
+    });
+  }
+  function initOrder() {
+    list = $("pz-order");
+    if (!list) return;
+    list.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-pz-move]");
+      if (!b || b.disabled) return;
+      var item = b.closest(".ku-sort-item");
+      if (b.getAttribute("data-pz-move") === "up") {
+        var prev = item.previousElementSibling;
+        if (prev) list.insertBefore(item, prev);
+      } else {
+        var next = item.nextElementSibling;
+        if (next) list.insertBefore(next, item);
+      }
+      renumber();
+    });
+    new MutationObserver(renumber).observe(list, { childList: true });
+    renumber();
+  }
+  window.pzCheckOrder = function () {
+    if (st.solved.s4) return;
+    var cur = [].map.call(list.querySelectorAll(".ku-sort-item"), function (el) { return +el.getAttribute("data-idx"); });
+    var zones = cur.map(zoneOf);
+    var zonesOk = zones.every(function (z, i) { return i === 0 || z >= zones[i - 1]; });
+    if (!zonesOk) {
+      feedback("fb-s4", false, "Продукты, которым требуется холод, нельзя оставлять ждать.",
+        "Сначала перенеси замороженную, затем охлаждённую продукцию. Сухие товары размещаются последними.");
+      return fail("s4");
+    }
+    if (cur[0] !== 0 || cur[1] !== 1 || cur[2] !== 2) {
+      feedback("fb-s4", false, "Зоны выбраны правильно, но нарушена очерёдность.",
+        "Среди замороженных продуктов сначала переносят булочки, брауни и пирожки, затем курицу и продукты в панировке, после них — фри и говядину.");
+      return fail("s4");
+    }
+    if (cur[3] !== 3) {
+      feedback("fb-s4", false, "Внутри охлаждённой продукции порядок другой.",
+        "Сыр чувствительнее к температуре, чем соусы: сначала сыр, потом соусы.");
+      return fail("s4");
+    }
+    feedback("fb-s4", true, "Верно.",
+      "Сначала переносим замороженные продукты по очередям, затем охлаждённые и только после этого — товары сухого хранения.");
+    $("pz-check-s4").disabled = true;
+    list.querySelectorAll("[data-pz-move]").forEach(function (b) { b.disabled = true; });
+    solve("s4", cur.join(","));
+  };
+
+  /* ══ СИТУАЦИЯ 5 · РАЗМЕЩЕНИЕ (FIFO) ══════════════════════════════ */
+  function keysIn(id) {
+    return [].map.call($(id).querySelectorAll(".ku-chip"), function (c) { return c.getAttribute("data-key"); });
+  }
+  function initTags() {
+    var row = $("pz-tagrow");
+    if (!row) return;
+    row.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-pz-tag]");
+      if (!b || st.solved.s5) return;
+      st.tag = b.getAttribute("data-pz-tag");
+      row.querySelectorAll("[data-pz-tag]").forEach(function (x) {
+        x.setAttribute("aria-pressed", String(x === b));
+      });
+    });
+  }
+  window.pzCheckPlace = function () {
+    if (st.solved.s5) return;
+    var near = keysIn("z-near"), far = keysIn("z-far"), low = keysIn("z-low"), pool = keysIn("pz-pool");
+    var has = function (arr, k) { return arr.indexOf(k) !== -1; };
+
+    if (pool.length) {
+      feedback("fb-s5", false, "Размещены не все коробки.",
+        "Обе партии должны стоять на полке: пустых мест в зоне ожидания остаться не может.");
+      return fail("s5");
+    }
+    if ((has(near, "a") && has(near, "b")) || (has(far, "a") && has(far, "b")) || (has(low, "a") && has(low, "b"))) {
+      feedback("fb-s5", false, "Разные партии нельзя смешивать.",
+        "У них разные сроки годности и отдельная маркировка.");
+      return fail("s5");
+    }
+    if (!has(low, "heavy")) {
+      feedback("fb-s5", false, "Тяжёлая коробка осталась наверху.",
+        "Тяжёлые товары размещаются на нижних полках — так безопаснее их снимать.");
+      return fail("s5");
+    }
+    if (!has(near, "a") || !has(far, "b")) {
+      feedback("fb-s5", false, "Нарушено правило FIFO.",
+        "Ближе должна находиться партия, срок которой заканчивается раньше.");
+      return fail("s5");
+    }
+    if (st.tag !== "a") {
+      feedback("fb-s5", false, "Партии стоят верно, но без таблички.",
+        "Отметь партию с ближайшим сроком: «Использовать в первую очередь» — тогда её точно возьмут первой.");
+      return fail("s5");
+    }
+    feedback("fb-s5", true, "Верно.",
+      "Первым используется продукт, который раньше поступил или срок которого заканчивается раньше. Тяжёлые товары размещаются на нижних полках.");
+    $("pz-check-s5").disabled = true;
+    document.querySelectorAll("#pz-pool .ku-chip, .pz-rack .ku-chip").forEach(function (c) {
+      c.setAttribute("draggable", "false");
+      c.style.cursor = "default";
+    });
+    solve("s5", "A ближе, Б дальше, тяжёлая вниз, табличка на А");
+  };
+
+  /* ══ ФИНАЛ ═══════════════════════════════════════════════════════ */
+  function renderFinish() {
+    var inTime = st.minutes <= LIMIT;
+    $("pz-final-time").textContent = st.minutes;
+    $("pz-final-first").textContent = st.first;
+    $("pz-final-lead").textContent = inTime
+      ? "Ты закрыл приёмку за " + st.minutes + " минут и уложился в норматив."
+      : "Приёмка заняла " + st.minutes + " минут вместо 30. Исправления стоят времени — пройди ещё раз и уложись в норматив.";
+    var row = $("pz-done-time");
+    row.innerHTML = inTime
+      ? '<svg class="ku-ico"><use href="#i-circle-check"/></svg> Уложился в 30 минут'
+      : '<svg class="ku-ico" style="color:var(--ku-warning)"><use href="#i-circle-alert"/></svg> Не уложился в 30 минут: ' + st.minutes;
+  }
+
+  /* ══ СОХРАНЕНИЕ И ВОССТАНОВЛЕНИЕ ═════════════════════════════════
+     Прогресс упражнений хранит ku-scorm.js (data-ku-id), здесь —
+     только счётчики смены. */
+  function save() {
+    if (!window.KU) return;
+    KU.vars.set("pz-minutes", st.minutes);
+    KU.vars.set("pz-first", st.first);
+  }
+  function applySolved() {
+    Object.keys(st.solved).forEach(function (qid) {
+      var ex = document.querySelector('[data-pz-q="' + qid + '"]');
+      if (!ex) return;
+      ex.querySelectorAll(".ku-choice").forEach(function (b) {
+        if (b.getAttribute("data-correct") === "1") b.classList.add("correct");
+        b.disabled = true;
+      });
+      var next = $("next-" + qid);
+      if (next) next.hidden = false;
+      var check = $("pz-check-" + qid);
+      if (check) check.disabled = true;
+    });
+  }
+  document.addEventListener("ku:ready", function () {
+    var m = parseInt(KU.vars.get("pz-minutes"), 10);
+    var f = parseInt(KU.vars.get("pz-first"), 10);
+    if (!isNaN(m)) st.minutes = m;
+    if (!isNaN(f)) st.first = f;
+    var done = 0;
+    STEPS.forEach(function (s) { if (KU.progress.isDone(s.id)) { st.solved[s.id] = true; done++; } });
+    if (done) {
+      applySolved();
+      var btn = $("pz-resume");
+      var nextStep = null;
+      for (var i = 0; i < STEPS.length; i++) if (!st.solved[STEPS[i].id]) { nextStep = STEPS[i]; break; }
+      $("pz-resume-text").textContent = nextStep ? "Продолжить · " + nextStep.label : "К финалу";
+      btn.hidden = false;
+    }
+    renderClock();
+  });
+
+  /* ══ ПРОЙТИ ЕЩЁ РАЗ ══════════════════════════════════════════════ */
+  window.pzRestart = function () {
+    st.minutes = 0; st.first = 0; st.solved = {}; st.tried = {}; st.tag = null;
+    if (window.KU) {
+      STEPS.forEach(function (s) { delete KU.state.done[s.id]; });
+      KU.save();
+    }
+    document.querySelectorAll(".ku-exercise").forEach(function (ex) { ex.classList.remove("is-done"); });
+    document.querySelectorAll(".ku-choice").forEach(function (b) {
+      b.disabled = false;
+      b.classList.remove("correct", "wrong");
+    });
+    document.querySelectorAll(".ku-feedback").forEach(function (fb) { fb.className = "ku-feedback"; fb.innerHTML = ""; });
+    document.querySelectorAll("[id^='next-']").forEach(function (n) { n.hidden = true; });
+    document.querySelectorAll(".pz-pin").forEach(function (p, i) {
+      p.classList.remove("correct");
+      p.textContent = p.getAttribute("data-pz-note");
+    });
+    document.querySelectorAll(".pz-note").forEach(function (n) { n.classList.remove("visible"); });
+    document.querySelectorAll("[data-pz-tag]").forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
+    var pool = $("pz-pool");
+    ["chip-a", "chip-b"].forEach(function (id) { pool.appendChild($(id)); });
+    $("z-near").appendChild($("chip-heavy"));
+    document.querySelectorAll(".ku-chip").forEach(function (c) { c.setAttribute("draggable", "true"); c.style.cursor = ""; });
+    if ($("pz-check-s4")) $("pz-check-s4").disabled = false;
+    if ($("pz-check-s5")) $("pz-check-s5").disabled = false;
+    if (list) { kuShuffle(list); renumber(); list.querySelectorAll("[data-pz-move]").forEach(function (b) { b.disabled = false; }); renumber(); }
+    $("pz-resume").hidden = true;
+    $("pz-step").textContent = "";
+    renderClock();
+    save();
+    kuNavigate("start");
+  };
+
+  /* ══ СТАРТ ═══════════════════════════════════════════════════════ */
+  document.addEventListener("DOMContentLoaded", function () {
+    initOrder();
+    initTags();
+    renderClock();
+    $("pz-step").textContent = "";
+  });
+})();
+</script>
+</body>
+</html>
